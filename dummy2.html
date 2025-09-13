@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Adaptive Learning Platform</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center p-4">
+
+    <!-- Main Container -->
+    <div class="bg-white rounded-3xl shadow-xl w-full max-w-4xl p-6 sm:p-8 flex flex-col md:flex-row gap-8">
+
+        <!-- Left Panel: Upload and Document View -->
+        <div class="md:w-1/2">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4">Document Processor</h2>
+            <div class="bg-gray-50 rounded-2xl p-6 border-2 border-dashed border-gray-300 mb-6 flex flex-col items-center justify-center text-center">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-12 h-12 text-gray-400 mb-3">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.25a.75.75 0 0 0-.75-.75h-2.25a.75.75 0 0 0-.75.75v2.25m-3-1.5h.008v.008h-.008v-.008zm11.25 0h.008v.008h-.008v-.008zm-9 0h.008v.008h-.008v-.008z" />
+                </svg>
+                <p class="text-gray-600 mb-2 text-sm">Drag & drop your .txt file here, or</p>
+                <label for="file-upload" class="cursor-pointer bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-4 rounded-full transition-colors text-sm">
+                    Browse File
+                </label>
+                <input id="file-upload" type="file" accept=".txt" class="hidden">
+            </div>
+
+            <!-- Document Content View -->
+            <div class="bg-gray-50 rounded-2xl p-4 h-64 overflow-y-auto border border-gray-200">
+                <p id="doc-content" class="text-sm text-gray-700 whitespace-pre-wrap">Your document content will appear here after you upload a file.</p>
+            </div>
+            
+            <button id="generate-quiz-btn" class="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-xl transition-colors shadow-md hidden" disabled>
+                Generate Quiz
+            </button>
+        </div>
+
+        <!-- Right Panel: Quiz, Analytics & Recommendations -->
+        <div class="md:w-1/2">
+            <div id="content-area">
+                <!-- Placeholder for quiz or analytics -->
+                <div id="initial-message" class="flex flex-col items-center justify-center h-full text-center text-gray-500">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-24 h-24 mb-4">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 18v-5.25m0 0a6.002 6.002 0 0 0-4.509 1.488l-3.008-.752a.75.75 0 0 1-.585-.853L2.25 8.163m10.5 5.586a6.002 6.002 0 0 1 4.509-1.488l3.008-.752a.75.75 0 0 1 .585.853l1.996 8.356a.75.75 0 0 1-.585.853l-1.996-.5c-.2-.04-.4-.055-.6-.055H12" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 15.75a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z" />
+                    </svg>
+                    <p class="text-gray-600 font-medium">Upload a document to get started!</p>
+                </div>
+            </div>
+        </div>
+
+    </div>
+    
+    <!-- Loading and Message Modal -->
+    <div id="modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40 hidden">
+        <div class="bg-white p-6 rounded-2xl shadow-xl max-w-sm w-full text-center">
+            <div id="modal-content" class="flex flex-col items-center">
+                <div id="spinner" class="w-12 h-12 rounded-full border-4 border-t-4 border-blue-500 border-gray-200 animate-spin"></div>
+                <p id="modal-text" class="mt-4 text-gray-700 font-medium">Generating quiz...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, serverTimestamp, getDocs, doc, query, where } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Set Firestore log level to debug for development
+        setLogLevel('debug');
+
+        // Global variables for Firebase
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // Gemini API config
+        const GEMINI_API_KEY = "";
+        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${GEMINI_API_KEY}`;
+        
+        let db, auth, userId;
+        let documentText = '';
+
+        // DOM Elements
+        const fileUpload = document.getElementById('file-upload');
+        const docContent = document.getElementById('doc-content');
+        const generateQuizBtn = document.getElementById('generate-quiz-btn');
+        const contentArea = document.getElementById('content-area');
+        const modal = document.getElementById('modal');
+        const modalText = document.getElementById('modal-text');
+
+        // State variables
+        let quizQuestions = [];
+        let currentQuestionIndex = 0;
+        let score = 0;
+        let userResponses = [];
+
+        // --- Firebase Initialization ---
+        const initializeFirebase = async () => {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                let userCredential;
+                if (initialAuthToken) {
+                    userCredential = await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    userCredential = await signInAnonymously(auth);
+                }
+                userId = userCredential.user.uid;
+                console.log("Firebase initialized. User ID:", userId);
+            } catch (error) {
+                console.error("Failed to initialize Firebase:", error);
+                showModal("Error: Failed to initialize. Please check your console.", false);
+            }
+        };
+
+        // --- UI Functions ---
+        const showModal = (text, showSpinner = true) => {
+            modalText.textContent = text;
+            if (showSpinner) {
+                modal.querySelector('#spinner').classList.remove('hidden');
+            } else {
+                modal.querySelector('#spinner').classList.add('hidden');
+            }
+            modal.classList.remove('hidden');
+        };
+
+        const hideModal = () => {
+            modal.classList.add('hidden');
+        };
+
+        const renderQuiz = () => {
+            contentArea.innerHTML = `
+                <div class="h-full flex flex-col justify-between">
+                    <div>
+                        <h2 class="text-2xl font-bold text-gray-800 mb-2">Quiz</h2>
+                        <div id="quiz-question" class="bg-gray-50 rounded-2xl p-4 border border-gray-200 min-h-[150px] flex flex-col justify-center">
+                            <p class="text-gray-700 text-sm font-medium mb-2" id="question-text"></p>
+                            <div id="quiz-options" class="flex flex-col gap-2"></div>
+                        </div>
+                    </div>
+                    <button id="next-question-btn" class="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-xl transition-colors shadow-md">
+                        Next
+                    </button>
+                </div>
+            `;
+            document.getElementById('next-question-btn').addEventListener('click', handleNextQuestion);
+            showQuestion();
+        };
+
+        const showQuestion = () => {
+            if (currentQuestionIndex >= quizQuestions.length) {
+                renderResults();
+                return;
+            }
+
+            const q = quizQuestions[currentQuestionIndex];
+            const questionEl = document.getElementById('question-text');
+            const optionsEl = document.getElementById('quiz-options');
+            questionEl.textContent = q.question;
+            optionsEl.innerHTML = '';
+
+            // Shuffle options to prevent correct answer from being in same spot
+            const shuffledOptions = [...q.options].sort(() => Math.random() - 0.5);
+
+            shuffledOptions.forEach(option => {
+                const button = document.createElement('button');
+                button.textContent = option;
+                button.classList.add('w-full', 'bg-gray-200', 'hover:bg-gray-300', 'text-gray-800', 'font-medium', 'py-2', 'px-4', 'rounded-xl', 'text-sm', 'text-left', 'transition-colors');
+                button.onclick = () => selectAnswer(button, option);
+                optionsEl.appendChild(button);
+            });
+        };
+        
+        const selectAnswer = (button, answer) => {
+            // Disable all buttons after selection
+            const optionsEl = document.getElementById('quiz-options');
+            Array.from(optionsEl.children).forEach(btn => btn.disabled = true);
+            
+            const q = quizQuestions[currentQuestionIndex];
+            const isCorrect = answer === q.answer;
+            
+            userResponses[currentQuestionIndex] = {
+                question: q.question,
+                userAnswer: answer,
+                correctAnswer: q.answer,
+                isCorrect: isCorrect
+            };
+
+            if (isCorrect) {
+                score++;
+                button.classList.add('bg-green-200', 'text-green-800');
+            } else {
+                button.classList.add('bg-red-200', 'text-red-800');
+                const correctButton = Array.from(optionsEl.children).find(btn => btn.textContent === q.answer);
+                if (correctButton) {
+                    correctButton.classList.add('bg-green-200', 'text-green-800');
+                }
+            }
+        };
+
+        const handleNextQuestion = () => {
+            if (userResponses[currentQuestionIndex]) { // Ensure an answer was selected
+                currentQuestionIndex++;
+                showQuestion();
+            } else {
+                 showModal("Please select an answer before continuing.", false);
+                 setTimeout(hideModal, 1500);
+            }
+        };
+
+        const renderResults = async () => {
+            const topic = documentText.split('\n')[0].substring(0, 50); // Use first line as topic
+            await saveProgress(topic, score, userResponses);
+            
+            let recommendation = "Great job on the quiz! Keep up the good work.";
+            if (score / quizQuestions.length < 0.7) {
+                showModal("Generating study recommendations...", true);
+                const weakTopics = userResponses.filter(r => !r.isCorrect).map(r => r.question).join(', ');
+                const aiPrompt = `Based on the user getting the following questions wrong: "${weakTopics}". Provide a concise, single-paragraph study recommendation to help them improve. The recommendation should be encouraging.`;
+                const aiResponse = await fetchGeminiResponse(aiPrompt);
+                recommendation = aiResponse;
+                hideModal();
+            }
+
+            contentArea.innerHTML = `
+                <h2 class="text-2xl font-bold text-gray-800 mb-2">Quiz Complete!</h2>
+                <div class="bg-gray-50 rounded-2xl p-4 border border-gray-200 text-center mb-6">
+                    <p class="text-4xl font-extrabold text-blue-600">${score}/${quizQuestions.length}</p>
+                    <p class="text-sm text-gray-700">Your score</p>
+                </div>
+                
+                <h3 class="text-lg font-semibold text-gray-800 mb-2">Personalized Recommendation</h3>
+                <div class="bg-gray-50 rounded-2xl p-4 border border-gray-200 mb-6">
+                    <p class="text-sm text-gray-700">${recommendation}</p>
+                </div>
+                
+                <h3 class="text-lg font-semibold text-gray-800 mb-2">Progress Analytics</h3>
+                <div id="analytics-chart" class="bg-gray-50 rounded-2xl p-4 border border-gray-200 mb-6 flex flex-col gap-2">
+                    <p class="text-sm text-gray-700">Loading history...</p>
+                </div>
+            `;
+            
+            // Render historical analytics
+            renderAnalytics();
+        };
+
+        const renderAnalytics = async () => {
+            const analyticsEl = document.getElementById('analytics-chart');
+            analyticsEl.innerHTML = `<p class="text-sm text-gray-700">Loading history...</p>`;
+            try {
+                const userProgressRef = collection(db, 'artifacts', appId, 'users', userId, 'userProgress');
+                const q = query(userProgressRef);
+                const querySnapshot = await getDocs(q);
+                
+                if (querySnapshot.empty) {
+                    analyticsEl.innerHTML = `<p class="text-sm text-gray-700">No quiz history found. Take a quiz to start tracking your progress!</p>`;
+                    return;
+                }
+                
+                const scores = [];
+                querySnapshot.forEach(doc => {
+                    const data = doc.data();
+                    if (data.score && data.questions) {
+                        const [currentScore, totalQuestions] = data.score.split('/');
+                        scores.push({
+                            score: parseInt(currentScore),
+                            total: parseInt(totalQuestions),
+                            topic: data.topic,
+                            timestamp: data.timestamp.toDate()
+                        });
+                    }
+                });
+
+                // Sort by timestamp descending
+                scores.sort((a, b) => b.timestamp - a.timestamp);
+
+                let historyHtml = '';
+                scores.forEach(s => {
+                    const percentage = (s.score / s.total) * 100;
+                    const color = percentage >= 70 ? 'bg-green-500' : percentage >= 50 ? 'bg-yellow-500' : 'bg-red-500';
+                    const date = s.timestamp.toLocaleDateString();
+                    historyHtml += `
+                        <div class="flex items-center gap-2 text-sm text-gray-700">
+                            <span class="font-semibold">${s.topic} (${date}):</span>
+                            <div class="w-full bg-gray-200 rounded-full h-2.5">
+                                <div class="h-2.5 rounded-full ${color}" style="width: ${percentage}%"></div>
+                            </div>
+                            <span class="w-12 text-right">${s.score}/${s.total}</span>
+                        </div>
+                    `;
+                });
+                
+                analyticsEl.innerHTML = historyHtml;
+
+            } catch (error) {
+                console.error("Error fetching analytics:", error);
+                analyticsEl.innerHTML = `<p class="text-sm text-red-500">Error loading analytics. Please try again.</p>`;
+            }
+        };
+
+        // --- Data Handling ---
+        const fetchGeminiResponse = async (prompt) => {
+            try {
+                const payload = {
+                    contents: [{ parts: [{ text: prompt }] }],
+                };
+                const response = await fetch(GEMINI_API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (!response.ok) {
+                    throw new Error(`API error! Status: ${response.status}`);
+                }
+                const result = await response.json();
+                return result.candidates[0].content.parts[0].text;
+            } catch (error) {
+                console.error("Gemini API error:", error);
+                return "I'm sorry, I couldn't generate a response. Please try again.";
+            }
+        };
+
+        const saveProgress = async (topic, score, questions) => {
+            if (!userId) {
+                console.warn("User not authenticated. Progress will not be saved.");
+                return;
+            }
+            try {
+                const userProgressRef = collection(db, 'artifacts', appId, 'users', userId, 'userProgress');
+                await addDoc(userProgressRef, {
+                    topic: topic,
+                    score: `${score}/${questions.length}`,
+                    questions: questions,
+                    timestamp: serverTimestamp()
+                });
+                console.log("Progress saved successfully!");
+            } catch (error) {
+                console.error("Error saving progress:", error);
+            }
+        };
+
+        // --- Event Listeners ---
+        fileUpload.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    documentText = e.target.result;
+                    docContent.textContent = documentText;
+                    generateQuizBtn.classList.remove('hidden');
+                    // FIX: Enable the button once the file is loaded
+                    generateQuizBtn.disabled = false;
+                };
+                reader.readAsText(file);
+            }
+        });
+
+        generateQuizBtn.addEventListener('click', async () => {
+            if (!documentText) {
+                showModal("Please upload a .txt file first.", false);
+                setTimeout(hideModal, 1500);
+                return;
+            }
+
+            showModal("Generating quiz from your document...", true);
+            
+            const prompt = `Based on the following document, create a multiple-choice quiz with 5 questions. For each question, provide 4 options and identify the single correct answer. Format the response as a JSON array of objects.
+            
+            Example JSON format:
+            [{
+                "question": "What is the capital of France?",
+                "options": ["Berlin", "Madrid", "Paris", "Rome"],
+                "answer": "Paris"
+            }]
+            
+            Document:
+            ---
+            ${documentText}
+            ---
+            `;
+            
+            try {
+                const rawResponse = await fetchGeminiResponse(prompt);
+                quizQuestions = JSON.parse(rawResponse.replace(/```json|```/g, '').trim());
+                currentQuestionIndex = 0;
+                score = 0;
+                userResponses = [];
+                hideModal();
+                renderQuiz();
+            } catch (error) {
+                console.error("Failed to generate or parse quiz:", error);
+                showModal("Failed to generate quiz. Please try a different document.", false);
+            }
+        });
+
+        // Initial setup
+        initializeFirebase();
+
+    </script>
+</body>
+</html>
